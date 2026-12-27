@@ -1,0 +1,4 @@
+-r requirements.txt
+# Optional: model downloads and acceptance of the model provider's terms may be required.
+pyannote.audio>=4,<5
+mediapipe>=0.10,<1
