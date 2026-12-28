@@ -4,7 +4,24 @@ type Highlight = {
   start_time: number; end_time: number; title: string; pov_text: string
   summary: string; engagement_score: number; selection_reason: string
 }
-type Job = { status: string; highlights: Highlight[]; error: string | null }
+type Job = { status: string; highlights: Highlight[]; error: string | null; empty_reason?: string; rejection_reasons?: Record<string, number> }
+
+const rejectionLabels: Record<string, string> = {
+  invalid_fields: 'Suggestions had missing or invalid details',
+  invalid_time_range: 'Suggested times were outside the analyzed video section',
+  too_long: 'Suggestions exceeded the maximum clip duration',
+  insufficient_context: 'Short moments could not be extended to the requested duration',
+  quote_not_in_range: 'Suggested quotes did not match the selected transcript',
+  below_minimum_score: 'Suggestions scored below your minimum',
+  duplicate: 'Suggestions overlapped another selected clip',
+}
+
+const emptyMessages: Record<string, string> = {
+  video_too_short: 'This video is shorter than the minimum clip duration. Lower Minimum seconds and try again.',
+  no_transcript: 'No usable transcript was found. Review the transcription before generating highlights.',
+  no_candidates: 'The model returned no suggestions. Review the transcript or try generating again.',
+  all_candidates_rejected: 'The model returned suggestions, but none passed the checks below.',
+}
 
 export function Highlights({ videoId, onSelect }: {
   videoId: string; onSelect: (start: number, end: number, pov?: string) => void
@@ -59,7 +76,10 @@ export function Highlights({ videoId, onSelect }: {
     <label className="block">Minimum engagement score<input type="number" min={0} max={100} value={score} disabled={running} onChange={e => setScore(Number(e.target.value))} /></label>
     <button onClick={generate} disabled={running || minimum > maximum} className="rounded-lg bg-sky-500 px-5 py-2 font-semibold text-slate-950 disabled:opacity-50">{running ? 'Finding highlights…' : job?.status === 'ready' ? 'Regenerate highlights' : 'Find highlights'}</button>
     {(error || job?.error) && <p role="alert" className="text-rose-300">{error || job?.error}</p>}
-    {job?.status === 'ready' && job.highlights.length === 0 && <p className="text-slate-400">No valid highlights matched these settings. Try different durations or review the transcript.</p>}
+    {job?.status === 'ready' && job.highlights.length === 0 && <div className="space-y-2 text-slate-400" role="status">
+      <p>{emptyMessages[job.empty_reason || ''] || 'No highlights were saved. Regenerate highlights to see why suggestions were rejected.'}</p>
+      {Object.entries(job.rejection_reasons || {}).map(([reason, count]) => <p key={reason} className="text-sm">{rejectionLabels[reason] || 'Other rejected suggestions'}: {count}</p>)}
+    </div>}
     {job?.highlights.map((clip, index) => <article key={index} className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-2">
       <div className="flex justify-between gap-4"><h4 className="font-semibold">{clip.title}</h4><span className="text-sky-400 whitespace-nowrap">{clip.engagement_score}/100</span></div>
       <p className="text-sm text-slate-400">{clip.start_time.toFixed(1)}–{clip.end_time.toFixed(1)}s · {(clip.end_time - clip.start_time).toFixed(1)} seconds</p>

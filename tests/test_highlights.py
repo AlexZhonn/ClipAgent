@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from clipper.config import Settings
 from clipper.database import Database
 from clipper.main import create_app
-from clipper.services.highlight import HighlightOptions, generate_highlights, transcript_windows
+from clipper.services.highlight import HighlightOptions, HighlightResponse, generate_highlights, transcript_windows
 from clipper.services.llm import CompatibleProvider, LLMError
 
 
@@ -36,8 +36,9 @@ class FakeProvider:
         self.raw = raw
         self.messages = []
 
-    def complete(self, messages):
+    def complete(self, messages, *, schema=None):
         self.messages.append(messages)
+        self.schema = schema
         return self.raw if self.raw is not None else json.dumps({"highlights": self.items})
 
 
@@ -48,11 +49,12 @@ def test_selects_ranked_diverse_valid_highlights():
     result = generate_highlights(TRANSCRIPT, 120, HighlightOptions(), provider)
     assert [h["start_time"] for h in result["highlights"]] == [60, 0]
     assert result["rejected_candidates"] == 1
+    assert provider.schema['properties']['highlights']['maxItems'] == 5
     assert set(result["highlights"][0]) == {"start_time", "end_time", "title", "pov_text", "summary", "engagement_score", "selection_reason"}
 
 
 @pytest.mark.parametrize("changes", [
-    {"start_time": -1}, {"start_time": 41}, {"end_time": 20}, {"end_time": 150},
+    {"start_time": -1}, {"start_time": 41}, {"end_time": 150},
     {"start_time": float("nan")}, {"engagement_score": 101}, {"engagement_score": True},
     {"title": ""}, {"pov_text": "The company made a million dollars."},
     {"pov_text": "I was afraid to share the first prototype."}, {"unexpected": "field"},
@@ -61,6 +63,61 @@ def test_rejects_untrusted_candidates(changes):
     result = generate_highlights(TRANSCRIPT, 120, HighlightOptions(), FakeProvider([candidate(**changes)]))
     assert result["highlights"] == []
     assert result["rejected_candidates"] == 1
+
+
+def test_short_moment_gets_complete_context_and_grounded_quote():
+    transcript = {'segments': [{'start': i, 'end': i + 10, 'text': f'Segment {i}.'}
+                               for i in range(0, 100, 10)]}
+    result = generate_highlights(transcript, 100, HighlightOptions(), FakeProvider([
+        candidate(start_time=33, end_time=35, pov_text='Segment 30.')]))
+    clip = result['highlights'][0]
+    assert (clip['start_time'], clip['end_time']) == (20, 50)
+    assert clip['pov_text'] == 'Segment 30.'
+    assert result['expanded_candidates'] == 1
+    assert result['rejected_candidates'] == 0
+
+
+@pytest.mark.parametrize('start,end,quote,expected', [
+    (0, 2, 'Segment 0.', (0, 30)),
+    (98, 100, 'Segment 90.', (70, 100)),
+])
+def test_context_expansion_stays_inside_source(start, end, quote, expected):
+    transcript = {'segments': [{'start': i, 'end': i + 10, 'text': f'Segment {i}.'}
+                               for i in range(0, 100, 10)]}
+    result = generate_highlights(transcript, 100, HighlightOptions(), FakeProvider([
+        candidate(start_time=start, end_time=end, pov_text=quote)]))
+    clip = result['highlights'][0]
+    assert (clip['start_time'], clip['end_time']) == expected
+
+
+def test_expansion_does_not_accept_fabricated_quotes_or_low_scores():
+    result = generate_highlights(TRANSCRIPT, 120, HighlightOptions(minimum_score=50), FakeProvider([
+        candidate(end_time=2, pov_text='Invented quote.'),
+        candidate(end_time=2, engagement_score=10)]))
+    assert result['highlights'] == []
+    assert result['rejection_reasons'] == {'quote_not_in_range': 1, 'below_minimum_score': 1}
+
+
+def test_insufficient_context_has_actionable_diagnostic():
+    transcript = {'segments': [{'start': 0, 'end': 5, 'text': 'Brief speech.'},
+                               {'start': 95, 'end': 100, 'text': 'Later speech.'}]}
+    result = generate_highlights(transcript, 100, HighlightOptions(), FakeProvider([
+        candidate(start_time=0, end_time=2, pov_text='Brief speech.')]))
+    assert result['highlights'] == []
+    assert result['rejection_reasons'] == {'insufficient_context': 1}
+    assert result['empty_reason'] == 'all_candidates_rejected'
+
+
+def test_too_long_candidate_is_not_silently_trimmed():
+    result = generate_highlights(TRANSCRIPT, 120, HighlightOptions(max_duration=30), FakeProvider())
+    assert result['rejection_reasons'] == {'too_long': 1}
+
+
+def test_empty_results_distinguish_short_video_missing_transcript_and_no_candidates():
+    short = {'segments': [{'start': 0, 'end': 10, 'text': 'Short recording.'}]}
+    assert generate_highlights(short, 10, HighlightOptions(), FakeProvider())['empty_reason'] == 'video_too_short'
+    assert generate_highlights({'segments': []}, 120, HighlightOptions(), FakeProvider())['empty_reason'] == 'no_transcript'
+    assert generate_highlights(TRANSCRIPT, 120, HighlightOptions(), FakeProvider([]))['empty_reason'] == 'no_candidates'
 
 
 @pytest.mark.parametrize("raw", ['not JSON', '{}', '{"highlights": {}}', '[]'])
@@ -145,10 +202,42 @@ def test_provider_request_and_sanitized_errors(tmp_path):
         assert request.full_url == 'https://provider.example/v1/chat/completions'
         assert request.headers['Authorization'] == 'Bearer secret'
         assert json.loads(request.data)['model'] == 'example'
+        assert json.loads(request.data)['response_format'] == {'type': 'json_object'}
         opener.return_value.open.side_effect = HTTPError(request.full_url, 401, 'secret', {}, None)
         with pytest.raises(LLMError, match='401') as error:
             provider.complete([])
         assert 'secret' not in str(error.value)
         opener.return_value.open.side_effect = URLError('secret')
         with pytest.raises(LLMError, match='Could not reach'):
+            provider.complete([])
+
+
+def test_local_ollama_uses_native_schema_and_disables_thinking(tmp_path):
+    provider = CompatibleProvider(Settings(storage_dir=tmp_path,
+        llm_base_url='http://127.0.0.1:11434/v1', llm_model='qwen3:4b'))
+    schema = HighlightResponse.model_json_schema()
+    with patch('clipper.services.llm.build_opener') as opener:
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = json.dumps({
+            'message': {'content': '{"highlights": []}', 'thinking': 'ignored'}, 'done_reason': 'stop'}).encode()
+        assert provider.complete([], schema=schema) == '{"highlights": []}'
+        request = opener.return_value.open.call_args.args[0]
+        assert request.full_url == 'http://127.0.0.1:11434/api/chat'
+        payload = json.loads(request.data)
+        assert payload['format'] == schema
+        assert payload['think'] is False
+        assert payload['stream'] is False
+        assert 'Authorization' not in request.headers
+
+
+@pytest.mark.parametrize('native', [False, True])
+@pytest.mark.parametrize('content,reason,error', [('', 'stop', 'no final answer'),
+    ('{"highlights":', 'length', 'truncated')])
+def test_provider_reports_empty_and_truncated_answers(tmp_path, native, content, reason, error):
+    provider = CompatibleProvider(Settings(storage_dir=tmp_path,
+        llm_base_url='http://localhost:11434/v1' if native else 'https://provider.example/v1', llm_model='test'))
+    body = ({'message': {'content': content}, 'done_reason': reason} if native else
+            {'choices': [{'message': {'content': content}, 'finish_reason': reason}]})
+    with patch('clipper.services.llm.build_opener') as opener:
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = json.dumps(body).encode()
+        with pytest.raises(LLMError, match=error):
             provider.complete([])

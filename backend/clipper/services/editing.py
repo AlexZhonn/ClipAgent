@@ -16,13 +16,15 @@ class EditOptions(BaseModel):
     framing: Literal['smart', 'fit', 'center'] = 'smart'
     subtitles: bool = True
     active_word: bool = True
+    caption_style: Literal['vivid', 'classic'] = 'vivid'
     pov_text: str = Field(default='', max_length=240)
-    font_size: int = Field(default=54, ge=28, le=90)
+    font_size: int = Field(default=64, ge=28, le=90)
     text_color: str = Field(default='#FFFFFF', pattern=r'^#[0-9A-Fa-f]{6}$')
-    highlight_color: str = Field(default='#38BDF8', pattern=r'^#[0-9A-Fa-f]{6}$')
+    highlight_color: str = Field(default='#FACC15', pattern=r'^#[0-9A-Fa-f]{6}$')
     subtitle_position: Literal['bottom', 'top'] = 'bottom'
     remove_silence: bool = False
     subtitle_language: str = Field(default='', max_length=40, pattern=r'^[\w -]*$')
+    bilingual_subtitles: bool = False
 
 
 class TrimRequest(EditOptions):
@@ -121,9 +123,14 @@ def speech_ranges(transcript: dict, start: float, end: float) -> list[tuple[floa
     return ranges
 
 
-def _font(size: int):
+def _font(size: int, bold: bool = False, text: str = ''):
     from PIL import ImageFont
-    candidates = [os.getenv('CLIPPER_FONT_PATH', ''), '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
+    bold_fonts = ['/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+                  '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 'C:/Windows/Fonts/arialbd.ttf']
+    # Prefer a Unicode face for CJK and other scripts outside Latin/Greek/Cyrillic.
+    candidates = [os.getenv('CLIPPER_FONT_PATH', ''),
+                  *(bold_fonts if bold and all(ord(c) < 0x2000 for c in text) else []),
+                  '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
                   '/System/Library/Fonts/Supplemental/Arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
                   'C:/Windows/Fonts/arial.ttf']
     for path in candidates:
@@ -132,7 +139,7 @@ def _font(size: int):
     raise MediaError('Set CLIPPER_FONT_PATH to a Unicode TrueType font to render subtitles')
 
 
-def _draw_text(image, text: str, top: int, options: EditOptions, active: int = -1):
+def _draw_classic(image, text: str, top: int, options: EditOptions, active: int = -1):
     from PIL import ImageDraw
     draw = ImageDraw.Draw(image)
     width = image.width - 120
@@ -166,34 +173,124 @@ def _draw_text(image, text: str, top: int, options: EditOptions, active: int = -
             x += draw.textlength(token + ' ', font=font)
 
 
+def _draw_text(image, text: str, top: int, options: EditOptions, active: int = -1, *, role: str = 'caption', max_height: int | None = None):
+    if options.caption_style == 'classic' and max_height is None:
+        return _draw_classic(image, text, top, options, active)
+    from PIL import ImageDraw, ImageColor
+    draw = ImageDraw.Draw(image)
+    is_pov = role == 'pov'
+    width = image.width - 180
+    size = round(options.font_size * (1.18 if is_pov else 1))
+    tokens = text.split()
+    if not tokens:
+        return
+    while True:
+        font = _font(size, bold=True, text=text)
+        gap = draw.textlength(' ', font=font) + (0 if is_pov else 12)
+        measure = lambda row: sum(draw.textlength(word, font=font) for _, word in row) + gap * max(0, len(row)-1)
+        lines, line = [], []
+        for index, token in enumerate(tokens):
+            # Long words and unspaced CJK text wrap without dropping characters.
+            chunks, chunk = [], ''
+            for char in token:
+                if chunk and draw.textlength(chunk + char, font=font) > width:
+                    chunks.append(chunk)
+                    chunk = ''
+                chunk += char
+            chunks.append(chunk)
+            for piece in chunks:
+                if line and measure(line + [(index, piece)]) > width:
+                    lines.append(line)
+                    line = []
+                line.append((index, piece))
+        if line:
+            lines.append(line)
+        line_height = round(size * 1.35)
+        block_height = len(lines) * line_height + (68 if is_pov else 16)
+        if len(lines) <= (4 if is_pov else 3) and block_height <= (max_height or image.height * .30):
+            break
+        size -= 2
+        if size < 20:
+            raise MediaError('Caption text is too long to fit safely in this frame')
+    top = max(36, min(top, image.height - block_height - 72))
+    accent = ImageColor.getrgb(options.highlight_color)
+    contrast = '#111827' if sum(c * w for c, w in zip(accent, (.2126, .7152, .0722))) > 150 else '#FFFFFF'
+    if is_pov:
+        longest = max(measure(line) for line in lines)
+        left = (image.width - longest) / 2 - 32
+        right = image.width - left
+        draw.rounded_rectangle((left+5, top+7, right+5, top+block_height+7), radius=22, fill=(0, 0, 0, 90))
+        draw.rounded_rectangle((left, top, right, top+block_height), radius=22, fill=(12, 17, 29, 224))
+        draw.rounded_rectangle((left, top+22, left+6, top+block_height-22), radius=3, fill=accent)
+        badge_font = _font(22, bold=True)
+        draw.rounded_rectangle((left+25, top+16, left+103, top+48), radius=9, fill=accent)
+        draw.text((left+39, top+20), 'POV', font=badge_font, fill=contrast, anchor='lt')
+        text_top = top + 62
+    else:
+        text_top = top + 8
+    for row, line in enumerate(lines):
+        line_width = measure(line)
+        x, y = (image.width-line_width)/2, text_top + row*line_height
+        for index, token in line:
+            token_width = draw.textlength(token, font=font)
+            highlighted = not is_pov and index == active
+            if highlighted:
+                draw.rounded_rectangle((x-10, y-8, x+token_width+10, y+size+10), radius=12, fill=accent)
+                draw.text((x, y), token, font=font, fill=contrast, anchor='lt')
+            else:
+                draw.text((x+2, y+4), token, font=font, fill=(0, 0, 0, 180), stroke_width=4, stroke_fill=(0, 0, 0, 180), anchor='lt')
+                draw.text((x, y), token, font=font, fill=options.text_color,
+                          stroke_width=1 if is_pov else 3, stroke_fill=(12, 17, 29, 240), anchor='lt')
+            x += token_width + gap
+
+
+def caption_cues(transcript: dict, options: EditOptions) -> list[tuple[float, float, str, int]]:
+    cues = []
+    if not options.subtitles:
+        return cues
+    group_size = 4 if options.caption_style == 'vivid' else 6
+    for segment in transcript['segments']:
+        words = segment.get('words', [])
+        if not words:
+            cues.append((segment['start'], segment['end'], segment['text'], -1))
+            continue
+        for begin in range(0, len(words), group_size):
+            group = words[begin:begin+group_size]
+            text = ' '.join(w['text'].strip() for w in group)
+            if options.active_word:
+                for index, word in enumerate(group):
+                    # A word timestamp can contain several whitespace-separated tokens.
+                    first_token = len(' '.join(w['text'].strip() for w in group[:index]).split())
+                    cues.append((word['start'], word['end'], text, first_token))
+            # Keep the phrase visible between words without claiming a word is spoken.
+            cues.append((group[0]['start'], group[-1]['end'], text, -1))
+    return cues
+
+
 def overlay_sequence(folder: Path, transcript: dict, duration: float, options: EditOptions, width: int, height: int) -> Path:
     from PIL import Image
-    cues = []
-    if options.subtitles:
-        for segment in transcript['segments']:
-            words = segment.get('words', [])
-            if words:
-                for begin in range(0, len(words), 6):
-                    group = words[begin:begin+6]
-                    text = ' '.join(w['text'].strip() for w in group)
-                    if options.active_word:
-                        for index, word in enumerate(group):
-                            cues.append((word['start'], word['end'], text, index))
-                    else:
-                        cues.append((group[0]['start'], group[-1]['end'], text, -1))
-            else:
-                cues.append((segment['start'], segment['end'], segment['text'], -1))
-    boundaries = sorted({0.0, duration, *(max(0, min(duration, t)) for cue in cues for t in cue[:2])})
+    cues = caption_cues(transcript, options)
+    translations = [(s['start'], s['end'], s['translation_text']) for s in transcript['segments']
+                    if options.subtitles and s.get('translation_text')]
+    boundaries = sorted({0.0, duration, *(max(0, min(duration, t)) for cue in cues for t in cue[:2]),
+                         *(max(0, min(duration, t)) for cue in translations for t in cue[:2])})
     lines = []
     for index, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
         if right <= left:
             continue
         frame = Image.new('RGBA', (width, height), (0,0,0,0))
         if options.pov_text:
-            _draw_text(frame, options.pov_text, 100 if options.subtitle_position == 'bottom' else height-380, options)
+            _draw_text(frame, options.pov_text, 100 if options.subtitle_position == 'bottom' else height-380, options, role='pov')
         cue = next((cue for cue in cues if cue[0] <= (left+right)/2 < cue[1]), None)
         if cue:
-            _draw_text(frame, cue[2], height-380 if options.subtitle_position == 'bottom' else 100, options, cue[3])
+            caption_top = height-480 if translations else height-380
+            _draw_text(frame, cue[2], caption_top if options.subtitle_position == 'bottom' else 100,
+                       options, cue[3], max_height=180 if translations else None)
+        translation = next((cue for cue in translations if cue[0] <= (left+right)/2 < cue[1]), None)
+        if translation:
+            secondary = options.model_copy(update={'font_size': max(28, round(options.font_size * .72))})
+            _draw_text(frame, translation[2], height-280 if options.subtitle_position == 'bottom' else 300,
+                       secondary, max_height=180)
         name = f'overlay-{index}.png'
         frame.save(folder / name)
         lines.extend([f"file '{name}'", 'option framerate 100', f'duration {right-left:.6f}'])
@@ -211,16 +308,31 @@ def srt_text(transcript: dict) -> str:
         minutes, milliseconds = divmod(milliseconds, 60000)
         seconds, milliseconds = divmod(milliseconds, 1000)
         return f'{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}'
-    return '\n\n'.join(f"{i+1}\n{time(s['start'])} --> {time(s['end'])}\n{s['text']}" for i,s in enumerate(transcript['segments'])) + '\n'
+    return '\n\n'.join(f"{i+1}\n{time(s['start'])} --> {time(s['end'])}\n{s['text']}"
+                       + (f"\n{s['translation_text']}" if s.get('translation_text') else '')
+                       for i,s in enumerate(transcript['segments'])) + '\n'
+
+
+def merge_bilingual(original: dict, translated: dict) -> dict:
+    if len(original['segments']) != len(translated['segments']):
+        raise MediaError('Translated captions do not match the original segments')
+    segments = []
+    for source, target in zip(original['segments'], translated['segments']):
+        if ((source['start'], source['end']) != (target['start'], target['end'])
+                or not isinstance(target.get('text'), str) or not target['text'].strip()):
+            raise MediaError('Translated captions do not match the original timing or text format')
+        segments.append({**source, 'translation_text': target['text']})
+    return {**original, 'segments': segments, 'translation_language': translated.get('language')}
 
 
 def render_clip(source: Path, destination: Path, transcript: dict, request: TrimRequest, translator=None) -> dict:
     ranges = speech_ranges(transcript, request.start_time, request.end_time) if request.remove_silence else [(request.start_time, request.end_time)]
     captions = clip_transcript(transcript, ranges)
-    if request.subtitle_language and request.subtitles:
+    if (request.subtitle_language or request.bilingual_subtitles) and request.subtitles:
         if translator is None:
             raise MediaError("Subtitle translation requires a configured provider")
-        captions = translator(captions, request.subtitle_language)
+        translated = translator(captions, request.subtitle_language or 'Simplified Chinese')
+        captions = merge_bilingual(captions, translated) if request.bilingual_subtitles else translated
     duration = sum(right-left for left,right in ranges)
     framing, info = crop_filter(source, request.start_time, request.end_time, request)
     with tempfile.TemporaryDirectory(prefix='render-', dir=destination.parent) as work:

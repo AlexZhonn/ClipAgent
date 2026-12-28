@@ -82,6 +82,14 @@ def create_app(settings: Settings | None = None,
         for folder in (root / 'clips').glob('render-*'):
             if folder.is_dir():
                 shutil.rmtree(folder)
+        for pattern in ('*.download.mp4', '*.capture.mp4', '*.part', '*.ytdl'):
+            for scratch in (root / 'sources').glob(pattern):
+                scratch.unlink(missing_ok=True)
+        for scratch in (root / 'audio').glob('*.tmp.wav'):
+            scratch.unlink(missing_ok=True)
+        for folder in (root / 'sources').glob('*.live'):
+            if folder.is_dir():
+                shutil.rmtree(folder)
         yield
 
     app = FastAPI(title='YouTube AI Video Clipper', lifespan=lifespan)
@@ -323,10 +331,13 @@ def create_app(settings: Settings | None = None,
             with worker_slots:
                 db.set_status(video_id, 'processing')
                 db.progress(video_id, 'capturing_live', 0)
+                source_path = Path(video_or_404(video_id)['source_path'])
+                capture_path = source_path.with_suffix('.capture.mp4')
                 metadata = (live_source or LiveSource(settings)).capture(
-                    request.url, Path(video_or_404(video_id)['source_path']), request.capture_seconds,
+                    request.url, capture_path, request.capture_seconds,
                     lambda value: db.progress(video_id, 'capturing_live', value),
                     lambda: db.livestream_stopped(video_id))
+                os.replace(capture_path, source_path)
                 db.update_metadata(video_id, metadata)
                 db.livestream_status(video_id, 'ready')
             if request.automatic:
@@ -335,6 +346,7 @@ def create_app(settings: Settings | None = None,
             else:
                 process(video_id)
         except Exception as exc:
+            Path(video_or_404(video_id)['source_path']).with_suffix('.capture.mp4').unlink(missing_ok=True)
             db.set_status(video_id, 'failed', safe_error(exc))
             db.livestream_status(video_id, 'failed')
 
@@ -369,6 +381,9 @@ def create_app(settings: Settings | None = None,
     @app.post('/api/videos/{video_id}/retry', status_code=202)
     def retry(video_id: str, background_tasks: BackgroundTasks) -> dict:
         video_or_404(video_id)
+        live = db.get_livestream(video_id)
+        if live and live['status'] != 'ready':
+            raise HTTPException(409, 'Interrupted live capture must be started again')
         workflow = db.get_workflow(video_id)
         if workflow['status'] in {'processing', 'queued'}:
             raise HTTPException(409, 'The automatic workflow is already running')
@@ -385,6 +400,9 @@ def create_app(settings: Settings | None = None,
     @app.post('/api/videos/{video_id}/workflow', status_code=202)
     def start_workflow(video_id: str, options: WorkflowOptions, background_tasks: BackgroundTasks) -> dict:
         video = video_or_404(video_id)
+        live = db.get_livestream(video_id)
+        if live and live['status'] != 'ready':
+            raise HTTPException(409, 'Interrupted live capture must be started again')
         provider()
         if video['status'] in {'queued', 'processing'} and db.get_workflow(video_id)['status'] == 'not_started':
             raise HTTPException(409, 'Wait for ingestion to complete')

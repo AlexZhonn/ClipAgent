@@ -1,10 +1,10 @@
 # YouTube AI Video Clipping Agent
 
-> **CURRENT PHASE: Phase 1 — YouTube Video Ingestion**
+> **CURRENT STATUS: Roadmap implementation complete for the local application; final integration acceptance remains environment-dependent.**
 >
-> **Status: Planned; implementation has not started.** This revised plan replaces the previous local-upload roadmap. The next implementation milestone is authorized YouTube ingestion, not automatic video editing.
+> The YouTube-only workflow, transcription, highlight detection, editing studio, checkpointed orchestration and bounded advanced features are implemented. Local uploads have been removed. Automated verification uses synthetic media and fixture model responses; real YouTube access and model quality have not been certified by those tests.
 >
-> Existing work: the previous roadmap's Phases 1 and 2 implemented local upload, audio extraction, transcription, basic MP4 export, and AI highlight selection. Those components provide a foundation for this plan's Phases 2 and 3, but those phases are not yet validated with YouTube ingestion. The current application still exposes local uploads; replacing that workflow belongs to the new Phase 1. This document records the new plan and does not itself change application behavior.
+> See [README.md](README.md) for setup, API contracts, architecture, limits and optional model configuration. The completion record below distinguishes implemented behavior from live acceptance checks.
 
 ## 1. Project Objective
 
@@ -38,9 +38,9 @@ Users should only need to provide a YouTube URL. The system handles the entire p
 - Database: SQLite
 - Background processing: local worker initially, Redis + Celery later
 
-## 4. Phase 1 — YouTube Video Ingestion **← CURRENT PHASE**
+## 4. Phase 1 — YouTube Video Ingestion
 
-**Status: Planned — next implementation milestone.**
+**Status: Implemented and tested with an injected YouTube source. Real authorized download acceptance remains pending.**
 
 - Accept and validate YouTube URLs.
 - Retrieve video metadata, duration, thumbnail, and title.
@@ -162,3 +162,50 @@ Do not implement every feature simultaneously. Complete and test each phase befo
 Explain architectural decisions, trade-offs, and known limitations.
 
 Only process content that the user owns or is authorized to use, in accordance with applicable platform terms.
+
+
+## 13. Completion Record
+
+| Phase | Implemented result | Verification and boundary |
+| --- | --- | --- |
+| 1 — Ingestion | YouTube-only canonical URLs; metadata; guarded yt-dlp download; limits; progress; cache; retry; no upload route | URL, restriction, network and fixture ingestion tests pass. No real YouTube recording was fetched for acceptance. |
+| 2 — Transcription | faster-whisper; detected language; word timestamps; structured/atomic storage; suitable caption reuse | Timestamp validation, caption parsing and fixture pipeline verified. Actual speech-recognition quality requires spoken media. |
+| 3 — Highlights | Provider adapter; bounded windows; grounding; overlap reduction; configurable scoring | Malformed output, timestamp, prompt separation, grounding, threshold and persistence tests pass. |
+| 4 — Editing | 1080p landscape/portrait; face-aware framing; group-preserving fallback; subtitles; active words; POV; MP4/SRT | Real FFmpeg renders verified for duration/resolution and inspected visually. Framing samples faces rather than tracking an active speaker continuously. |
+| 5 — Studio | URL/batch/live forms; metadata; progress; history; gallery; timeline; customization; templates; downloads | Chromium import-to-export test passes; desktop/mobile screenshots inspected. |
+| 6 — Orchestration | Eight LangGraph stages; SQLite checkpoints; bounded local work; node retries; explicit recovery; parallel rendering | Failure/resume test verifies completed nodes are not repeated. Synthetic end-to-end workflow produced two real MP4 clips. |
+| 7 — Advanced | Optional pyannote diarization and MediaPipe detection; scene detection; speech-gap removal; translation; templates; batch; bounded live capture; scoring | Algorithms/adapters and fixture live-capture flow tested. Optional model inference and real HLS capture require external assets/access. |
+
+### Local completion criteria
+
+- [x] Replace the previous local-upload workflow.
+- [x] Implement the sequential ingestion-to-export pipeline.
+- [x] Preserve user media and use staging/scratch cleanup for derived work.
+- [x] Validate model output and ground POV overlays in the source transcript.
+- [x] Add persistent workflow state and recoverable failures.
+- [x] Build and exercise the frontend at desktop and mobile sizes.
+- [x] Provide reproducible tests, a synthetic demo, setup instructions and API documentation.
+- [x] Document deployment scope and model/format limitations.
+
+### External acceptance checklist
+
+These are validation prerequisites, not claims of completed live testing:
+
+- [ ] Process a user-owned or otherwise authorized YouTube recording with permitted download access.
+- [ ] Review actual faster-whisper word alignment and the configured LLM's highlight quality.
+- [ ] Provision optional MediaPipe/pyannote model assets and evaluate representative multi-speaker media.
+- [ ] Capture a permitted real livestream using a supported public HLS format.
+
+The local implementation intentionally uses one API process and explicit retry after interruption. Redis/Celery and multi-process deployment remain the later scaling option named in the original stack. Live capture is limited to 30–300 second sessions, with processing after capture; it is not continuous unattended monitoring.
+
+
+### Final verification — 2026-12-27
+
+- Backend: **60 tests passed**.
+- Browser: **1 Chromium end-to-end test passed**, covering import validation, highlight selection, editing, MP4 download, template saving, history restoration and mobile overflow checks.
+- Frontend: production TypeScript/Vite build passed.
+- Python: compilation and dependency consistency checks passed.
+- Fresh synthetic demo: two real 1080p portrait MP4s rendered through the complete checkpointed workflow; results in `storage/verification-final/demo-result.json`.
+- Vite upgraded to a compatible patched release; npm reported zero vulnerabilities after installation.
+
+The checklist above remains explicit about live integrations that were not exercised.

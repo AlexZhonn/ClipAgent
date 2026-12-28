@@ -47,3 +47,13 @@ def test_live_playlist_rejects_protection_and_parses_durations():
     with pytest.raises(IngestionError):
         playlist_segments('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128\n', 'https://example.com/a.m3u8')
     assert playlist_segments('#EXTM3U\n#EXTINF:5.0,\na.ts\n', 'https://example.com/live/a.m3u8') == [('https://example.com/live/a.ts', 5.0)]
+
+
+def test_ytdlp_uses_guarded_transport_only():
+    from clipper.services.network import YouTubeDL, GuardedUrllibRH, DestinationGuard
+    with YouTubeDL({'quiet': True, 'cachedir': False, 'proxy': ''}) as downloader:
+        handlers = list(downloader._request_director.handlers.values())
+        assert len(handlers) == 1
+        assert isinstance(handlers[0], GuardedUrllibRH)
+        opener = handlers[0]._create_instance({}, downloader.cookiejar)
+        assert any(isinstance(handler, DestinationGuard) for handler in opener.handlers)

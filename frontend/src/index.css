@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 body { @apply bg-slate-950 text-slate-100 antialiased; }
+.type-preview { position: relative; display: grid; gap: 2rem; justify-items: center; padding: 3rem 1.5rem 2rem; border: 1px solid #334155; border-radius: 1rem; background: radial-gradient(ellipse at 20% 10%, #243c51, transparent 70%), #080e19; overflow: hidden; }
+.type-preview-label { position: absolute; top: 1rem; left: 1rem; color: #94a3b8; font-size: .65rem; letter-spacing: .16em; text-transform: uppercase; }
+.type-preview-pov { max-width: 90%; padding: 1rem 1.25rem; border-left: 3px solid; border-radius: .75rem; background: #0c111de0; box-shadow: 0 6px 20px #0005; }
+.type-preview-pov p { margin-top: .6rem; font-family: Arial, sans-serif; font-size: 1.35rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.type-preview-badge { padding: .2rem .5rem; color: #0f172a; border-radius: .3rem; font-size: .6rem; font-weight: 900; letter-spacing: .12em; }
+.type-preview-caption { max-width: 100%; text-align: center; font-family: Arial, sans-serif; font-size: 1.4rem; font-weight: 800; line-height: 1.7; text-shadow: 0 2px 4px #000; overflow-wrap: anywhere; }
+.type-preview-caption .spotlight { padding: .15rem .3rem; border-radius: .35rem; text-shadow: none; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.type-preview.classic .type-preview-pov { border: 0; border-radius: .4rem; background: #000b; }
+.type-preview.classic .type-preview-badge { display: none; }
+.type-preview.classic .type-preview-pov p, .type-preview.classic .type-preview-caption { font-weight: 400; }
+.type-preview.classic .type-preview-caption { background: #000b; border-radius: .4rem; padding: .1rem .6rem; }
+.transcript-line { padding: .75rem; border-left: 2px solid transparent; border-radius: .5rem; color: #aebcd0; font-size: .95rem; line-height: 1.9; }
+.transcript-line.is-current { border-color: #38bdf8; background: #0c4a6e40; color: #f8fafc; }
+.transcript-word-current { background: #38bdf8; color: #082f49; padding: .15rem .1rem; border-radius: .25rem; font-weight: 700; }
 input[type='number'] { @apply bg-slate-900 border border-slate-700 rounded px-3 py-2 w-full; }
 @layer components {
   .panel { @apply rounded-2xl border border-slate-800 bg-slate-900/50 p-5; }

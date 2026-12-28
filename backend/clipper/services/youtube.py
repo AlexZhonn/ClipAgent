@@ -77,11 +77,14 @@ class YouTubeSource:
 
     def metadata(self, url: str) -> dict:
         from clipper.services.network import YouTubeDL as YoutubeDL
-        _, canonical = youtube_url(url)
+        requested_id, canonical = youtube_url(url)
         try:
             with YoutubeDL(self._options()) as ydl:
                 info = ydl.extract_info(canonical, download=False)
-            return validate_metadata(info or {}, self.settings)
+            result = validate_metadata(info or {}, self.settings)
+            if result['youtube_id'] != requested_id:
+                raise IngestionError('YouTube returned a different video than requested')
+            return result
         except IngestionError:
             raise
         except Exception:
@@ -89,16 +92,24 @@ class YouTubeSource:
 
     def download(self, url: str, destination: Path, progress: Callable[[int], None]) -> dict[str, Any]:
         from clipper.services.network import YouTubeDL as YoutubeDL
-        _, canonical = youtube_url(url)
+        requested_id, canonical = youtube_url(url)
         destination.parent.mkdir(parents=True, exist_ok=True)
 
+        received = {}
+        last_progress = -1
+
         def hook(data: dict) -> None:
+            nonlocal last_progress
             downloaded = data.get('downloaded_bytes', 0)
-            if downloaded > self.settings.max_source_bytes:
+            received[data.get('filename', 'source')] = downloaded
+            if sum(received.values()) > self.settings.max_source_bytes:
                 raise IngestionError('Source exceeds the configured size limit')
             total = data.get('total_bytes') or data.get('total_bytes_estimate')
             if total:
-                progress(min(40, 5 + int(35 * downloaded / total)))
+                value = min(40, 5 + int(35 * downloaded / total))
+                if value > last_progress:
+                    progress(value)
+                    last_progress = value
 
         def permitted(info: dict, *, incomplete=False):
             if not incomplete:
@@ -115,12 +126,16 @@ class YouTubeSource:
             with YoutubeDL(options) as ydl:
                 info = ydl.extract_info(canonical, download=True)
                 metadata = validate_metadata(info or {}, self.settings)
+                if metadata['youtube_id'] != requested_id:
+                    raise IngestionError('YouTube returned a different video than requested')
                 path = Path(ydl.prepare_filename(info))
             if not path.is_file() or path.stat().st_size > self.settings.max_source_bytes:
                 raise IngestionError('YouTube did not provide a source within the size limit')
             if path != destination:
                 path.replace(destination)
             metadata.update(probe_video(destination))
+            if metadata['duration'] > self.settings.max_duration_seconds:
+                raise IngestionError('Source exceeds the configured duration limit')
             return metadata
         except (IngestionError, MediaError):
             raise

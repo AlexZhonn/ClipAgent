@@ -6,4 +6,8 @@ frontend/node_modules/
 frontend/dist/
 storage/*
 !storage/.gitkeep
+.playwright/.playwright/
+frontend/test-results/
+frontend/playwright-report/
+frontend/*.tsbuildinfo
 .playwright/

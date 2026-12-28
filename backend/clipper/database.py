@@ -51,6 +51,11 @@ class Database:
         with self._connect() as conn:
             conn.execute('UPDATE livestreams SET status=? WHERE video_id=?', (status,video_id))
 
+    def get_livestream(self, video_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute('SELECT * FROM livestreams WHERE video_id=?', (video_id,)).fetchone()
+        return dict(row) if row else None
+
     def stop_livestream(self, video_id: str) -> bool:
         with self._connect() as conn:
             return conn.execute("UPDATE livestreams SET stop_requested=1 WHERE video_id=? AND status='capturing'", (video_id,)).rowcount == 1

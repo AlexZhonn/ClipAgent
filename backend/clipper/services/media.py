@@ -11,7 +11,9 @@ class MediaError(ValueError):
 
 def _run(args: list[str]) -> None:
     try:
-        subprocess.run(args, check=True, capture_output=True, text=True, timeout=3600)
+        # Media workers must never read the server's terminal (SIGTTIN can stop
+        # the entire backend process group when launched in the background).
+        subprocess.run(args, stdin=subprocess.DEVNULL, check=True, capture_output=True, text=True, timeout=3600)
     except subprocess.TimeoutExpired as exc:
         raise MediaError("Media processing exceeded the time limit") from exc
     except FileNotFoundError as exc:
@@ -54,4 +56,3 @@ def export_segment(source: Path, destination: Path, start: float, end: float) ->
           "-i", str(source), "-t", f"{end-start:.3f}", "-map", "0:v:0", "-map", "0:a:0",
           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-movflags", "+faststart", str(destination)])
-

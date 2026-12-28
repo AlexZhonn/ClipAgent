@@ -31,7 +31,7 @@ class FixtureSource:
 
 
 class FixtureProvider:
-    def complete(self, messages):
+    def complete(self, messages, *, schema=None):
         return json.dumps({'highlights': [
             {'start_time': s['start'], 'end_time': s['end'], 'title': title, 'pov_text': s['text'],
              'summary': 'A synthetic transcript demonstrates the editing workflow.', 'engagement_score': 88-index*5,
