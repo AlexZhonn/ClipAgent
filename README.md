@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ClipAgent
 
 A local YouTube clipping studio built with React, FastAPI, SQLite, LangGraph, faster-whisper and FFmpeg. Import an authorized recording, discover highlights, create captioned 1080p clips, refine them in the timeline editor, and download MP4 and SRT files. Local uploads are not supported.
@@ -5,6 +6,9 @@ A local YouTube clipping studio built with React, FastAPI, SQLite, LangGraph, fa
 The roadmap implementation and verification status are tracked in [PROJECT_PLAN.md](PROJECT_PLAN.md). The included demo uses synthetic silent video and fixture transcripts; it does not download YouTube content or call a paid provider.
 
 ## Start the studio
+=======
+## Requirements
+>>>>>>> 7d8c75390da53e07746517b26bf3f0c50cdd34db
 
 Requirements: Python 3.12, Node.js 20.19+ or 22+, FFmpeg and FFprobe on `PATH`. A Unicode TrueType font is required for subtitles; common system fonts are detected, or set `CLIPPER_FONT_PATH`.
 
@@ -136,6 +140,7 @@ PLAYWRIGHT_BROWSERS_PATH=../.playwright npx playwright install chromium
 PLAYWRIGHT_BROWSERS_PATH=../.playwright npm run test:e2e
 ```
 
+<<<<<<< HEAD
 The demo generates a silent test-pattern video, fixture transcript and fixture LLM response. It exercises the actual API, checkpointed workflow, FFmpeg renderer and export validation to create two captioned portrait clips in `storage/demo`. View its gallery with:
 
 ```bash
@@ -153,3 +158,13 @@ This is a single-user local application, without authentication or multi-tenant 
 YouTube traffic is constrained to allowlisted HTTPS infrastructure with public-address DNS checks on requests and redirects; user URLs are reduced to canonical video IDs. Environment proxies are disabled for that traffic. FFmpeg uses argument arrays. Transcripts and model output are untrusted data; output validation is still required even with prompt separation. The downloader uses a guarded yt-dlp networking adapter, so test ingestion when changing its pinned version.
 
 Automated validation uses synthetic media and injected transcription/LLM responses. A real authorized YouTube download, actual Whisper/LLM quality, MediaPipe model inference, pyannote diarization, and a real live stream still require acceptance testing with the user's media, credentials and model assets. They are not represented as tested by the offline demo.
+=======
+The integration test uses a generated three-second video and a fake transcriber to exercise the rest of the pipeline without downloading a model. A manual run with a spoken video validates the actual faster-whisper model.
+
+## Known limits
+
+- The local background task is tied to the API process. An interrupted job remains queued or processing until re-uploaded. Redis/Celery recovery belongs to a later phase.
+- Transcription speed depends on CPU/GPU and model size. The default `tiny` model favors a quick local demonstration over accuracy.
+- Caption rendering, reframing, and a timeline editor remain for later phases.
+- Local storage has no user accounts or access controls. Run it only on a trusted machine/network.
+>>>>>>> 7d8c75390da53e07746517b26bf3f0c50cdd34db
